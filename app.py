@@ -1,3 +1,4 @@
+
 import streamlit as st
 import google.generativeai as genai
 
@@ -8,7 +9,6 @@ prompt = st.text_input("अपना सवाल पूछें")
 
 if st.button("जवाब पाएँ") and api_key and prompt:
     genai.configure(api_key=api_key)
-    model = genai.GenerativeModel('gemini-1.5-pro')
+    model = genai.GenerativeModel('models/gemini-1.5-flash')
     response = model.generate_content(prompt)
     st.write(response.text)
-
