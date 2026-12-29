@@ -1,5 +1,5 @@
-import streamlit as st
 import google.generativeai as genai
+import streamlit as st
 
 st.title("मेरा AI असिस्टेंट")
 
@@ -9,7 +9,7 @@ user_input = st.text_input("अपना सवाल पूछें")
 if st.button("जवाब पाएँ") and api_key and user_input:
   try:
     genai.configure(api_key=api_key)
-    model = genai.GenerativeModel("gemini-1.5-flash")
+    model = genai.GenerativeModel("gemini-1.5-pro")
     response = model.generate_content(user_input)
     st.write(response.text)
   except Exception as e:
