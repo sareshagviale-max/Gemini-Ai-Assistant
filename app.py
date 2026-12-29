@@ -1,4 +1,5 @@
-import streamlit
+
+import streamlit as st
 import google.generativeai as genai
 
 st.title("मेरा AI असिस्टेंट")
