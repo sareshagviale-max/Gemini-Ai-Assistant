@@ -1,4 +1,5 @@
-import streamlit import google.generativeai as genai
+import streamlit as st
+import google.generativeai as genai
 
 st.title(
     "मेरा AI असिस्टेंट"
@@ -11,3 +12,4 @@ if st.button("जवाब पाएँ") and user_input:
   model = genai.GenerativeModel("gemini-3.5-flash-lite")
   response = model.generate_content(user_input)
   st.write(response.text)
+
