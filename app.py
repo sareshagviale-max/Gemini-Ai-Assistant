@@ -1,13 +1,13 @@
-import streamlit as st
-import google.generativeai as genai
+import streamlit import google.generativeai as genai
 
-st.title("मेरा AI असिस्टेंट")
+st.title(
+    "मेरा AI असिस्टेंट"
+)
 
-api_key = st.text_input("अपनी API Key डालें", type="password")
 user_input = st.text_input("अपना सवाल पूछें")
 
-if st.button("जवाब पाएँ") and api_key and user_input:
-    genai.configure(api_key=api_key)
-    model = genai.GenerativeModel('gemini-3.5-flash-lite')
-    response = model.generate_content(user_input)
-    st.write(response.text)
+if st.button("जवाब पाएँ") and user_input:
+  genai.configure(api_key=st.secrets["GEMINI_API_KEY"])
+  model = genai.GenerativeModel("gemini-3.5-flash-lite")
+  response = model.generate_content(user_input)
+  st.write(response.text)
