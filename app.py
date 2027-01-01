@@ -3,6 +3,9 @@ import io
 from google import genai
 import streamlit as st
 from PIL import Image
+from google import genai
+
+client = genai.Client()
 
 # अपना Gemini API Key सेट करें
 os.environ["GEMINI_API_KEY"] = "YOUR_API_KEY_HERE"
