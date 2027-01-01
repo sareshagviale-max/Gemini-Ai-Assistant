@@ -1,5 +1,5 @@
 ​streamlit
 google-genai
-moviepy<2
+moviepy
 pillow
 pydantic
