@@ -1,110 +1,152 @@
 import os
-import io
+import json
+import time
+import tempfile
+from typing import List
+from pydantic import BaseModel, Field
 from google import genai
-import streamlit as st
-from PIL import Image
+from google.genai import types
+from moviepy.editor import VideoFileClip, concatenate_videoclips
 
-# अपना Gemini API Key सेट करें
+# API की यहाँ डालें
 os.environ["GEMINI_API_KEY"] = "YOUR_API_KEY_HERE"
-client = genai.Client()
 
-def check_user_access():
-    return True
+class CutSegment(BaseModel):
+    start_sec: float
+    end_sec: float
+    reason: str
 
-def get_gemini_response(prompt, system_instruction=""):
+class EditPlan(BaseModel):
+    cuts: List[CutSegment]
+
+
+def merge_intervals(intervals: List[tuple[float, float]]) -> List[tuple[float, float]]:
+    if not intervals:
+        return []
+    intervals.sort(key=lambda x: x[0])
+    merged = [intervals[0]]
+    for start, end in intervals[1:]:
+        prev_start, prev_end = merged[-1]
+        if start <= prev_end:
+            merged[-1] = (prev_start, max(prev_end, end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def compute_keep_segments(
+    total_duration: float,
+    cuts: List[CutSegment],
+    padding_sec: float = 0.08,
+    min_keep_sec: float = 0.25,
+) -> List[tuple[float, float]]:
+    padded_cuts = []
+    for cut in cuts:
+        s = max(0.0, cut.start_sec + padding_sec)
+        e = min(total_duration, cut.end_sec - padding_sec)
+        if e > s:
+            padded_cuts.append((s, e))
+    merged_cuts = merge_intervals(padded_cuts)
+    keep_segments = []
+    cursor = 0.0
+    for cut_start, cut_end in merged_cuts:
+        if cut_start - cursor >= min_keep_sec:
+            keep_segments.append((cursor, cut_start))
+        cursor = max(cursor, cut_end)
+    if total_duration - cursor >= min_keep_sec:
+        keep_segments.append((cursor, total_duration))
+    return keep_segments
+
+
+def analyze_video_with_gemini(
+    audio_path: str, min_pause_sec: float = 0.7
+) -> EditPlan:
+    client = genai.Client()
+    print("Uploading audio to Gemini...")
+    uploaded_file = client.files.upload(file=audio_path)
+    while uploaded_file.state.name == "PROCESSING":
+        time.sleep(2)
+        uploaded_file = client.files.get(name=uploaded_file.name)
+    if uploaded_file.state.name == "FAILED":
+        raise RuntimeError(f"Gemini file processing failed: {uploaded_file.name}")
+
+    prompt = (
+        "Analyze this video's audio track carefully. "
+        "Identify all awkward pauses/silences longer than "
+        f"{min_pause_sec} seconds, filler words (such as 'um', 'uh', 'er', "
+        "'like', 'you know'), and false starts or repeated stumbles. "
+        "Return accurate start_sec and end_sec timestamps in seconds for every "
+        "segment that should be cut to make the video tight and engaging. "
+        "Do not cut meaningful speech."
+    )
+
     try:
         response = client.models.generate_content(
             model="gemini-2.5-flash",
-            contents=prompt,
-            config={"system_instruction": system_instruction} if system_instruction else None,
+            contents=[uploaded_file, prompt],
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=EditPlan,
+                temperature=0.1,
+            ),
         )
-        return response.text
-    except Exception as e:
-        return f"Error: {e}"
+        return EditPlan.model_validate_json(response.text)
+    finally:
+        client.files.delete(name=uploaded_file.name)
 
-st.set_page_config(page_title="All-in-One AI Suite", layout="centered")
-st.title("All-in-One AI Assistant")
 
-tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
-    "AI Assistant",
-    "Quick Translator",
-    "Script Generator",
-    "Image Style Converter",
-    "AI Image Generator",
-    "Prompt Optimizer",
-])
+def auto_cut_video(
+    input_path: str,
+    output_path: str,
+    min_pause_sec: float = 0.7,
+    padding_sec: float = 0.08,
+) -> None:
+    clip = VideoFileClip(input_path)
+    if clip.audio is None:
+        clip.close()
+        raise ValueError("Input video has no audio track.")
 
-with tab1:
-    st.header("Ask Anything")
-    prompt = st.text_input("आप क्या जानना चाहते हैं?", key="q1")
-    if st.button("Generate", key="btn1"):
-        if prompt and check_user_access():
-            res = get_gemini_response(prompt)
-            st.write(res)
-        elif not check_user_access():
-            st.warning("कृपया क्रेडिट रिचार्ज करें या सब्सक्राइब करें।")
+    with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tmp_audio:
+        audio_path = tmp_audio.name
+    try:
+        print(f"Extracting audio from {input_path}...")
+        clip.audio.write_audiofile(audio_path, logger=None)
+        edit_plan = analyze_video_with_gemini(audio_path, min_pause_sec=min_pause_sec)
+        print(f"Gemini identified {len(edit_plan.cuts)} segments to cut.")
 
-with tab2:
-    st.header("Quick Translator")
-    text_to_translate = st.text_area("अनुवाद करने के लिए टेक्स्ट लिखें")
-    target_lang = st.selectbox(
-        "Target Language", ["Hindi", "English", "Spanish", "French", "German"]
+        keep_segments = compute_keep_segments(
+            total_duration=clip.duration,
+            cuts=edit_plan.cuts,
+            padding_sec=padding_sec,
+        )
+        if not keep_segments:
+            print("No keep segments remaining; skipping export.")
+            return
+
+        print(f"Building edited video from {len(keep_segments)} kept segments...")
+        subclips = [
+            clip.subclipped(start, end)
+            for start, end in keep_segments
+        ]
+        final_clip = concatenate_videoclips(subclips, method="compose")
+        final_clip.write_videofile(
+            output_path,
+            codec="libx264",
+            audio_codec="aac",
+            fps=clip.fps,
+        )
+        final_clip.close()
+        print(f"Exported auto-cut video to {output_path}")
+    finally:
+        clip.close()
+        if os.path.exists(audio_path):
+            os.remove(audio_path)
+
+
+if __name__ == "__main__":
+    auto_cut_video(
+        input_path="raw_video.mp4",
+        output_path="edited_video.mp4",
+        min_pause_sec=0.7,
+        padding_sec=0.08,
     )
-    if st.button("Translate", key="btn2"):
-        if text_to_translate and check_user_access():
-            prompt = f"Translate the following text into {target_lang}:\n{text_to_translate}"
-            res = get_gemini_response(prompt)
-            st.write(res)
-
-with tab3:
-    st.header("Viral Script Generator")
-    topic = st.text_input("वीडियो का टॉपिक डालें", key="q3")
-    platform = st.selectbox("Platform", ["TikTok", "Instagram Reels", "YouTube Shorts"])
-    if st.button("Generate Script", key="btn3"):
-        if topic and check_user_access():
-            sys_inst = "You are a viral social media expert. Create punchy, engaging scripts."
-            prompt = f"Create a viral {platform} script for the topic: {topic}. Include Hook, Body, and Call to Action."
-            res = get_gemini_response(prompt, system_instruction=sys_inst)
-            st.write(res)
-
-with tab4:
-    st.header("Image Style Converter")
-    uploaded_file = st.file_uploader("फ़ोटो अपलोड करें", type=["jpg", "jpeg", "png"])
-    style = st.selectbox(
-        "Target Style", ["Cyberpunk", "Anime", "Oil Painting", "Pixar Animation", "Victorian"]
-    )
-    if uploaded_file and st.button("Convert Style", key="btn4"):
-        if check_user_access():
-            st.info(f"Requested style transformation: {style}")
-            st.info("यह फ़ीचर मल्टीमॉडल इमेज प्रोसेसिंग के साथ काम करता है।")
-
-with tab5:
-    st.header("AI Image Generator")
-    img_prompt = st.text_input("आप कैसी इमेज बनवाना चाहते हैं?", key="q5")
-    if st.button("Create Image", key="btn6"):
-        if img_prompt and check_user_access():
-            with st.spinner("इमेज बनाई जा रही है..."):
-                try:
-                    result = client.models.generate_images(
-                        model='imagen-3.0-generate-002',
-                        prompt=img_prompt,
-                        config=dict(
-                            number_of_images=1,
-                            output_mime_type='image/png'
-                        )
-                    )
-                    for generated_image in result.generated_images:
-                        image = Image.open(io.BytesIO(generated_image.image.image_bytes))
-                        st.image(image, caption="Generated by AI")
-                except Exception as e:
-                    st.error(f"इमेज जनरेट करने में समस्या आई: {e}")
-
-with tab6:
-    st.header("Prompt Optimizer")
-    raw_prompt = st.text_area("अपना कच्चा प्रॉम्प्ट (Idea) यहाँ लिखें", key="q4")
-    if st.button("Optimize", key="btn5"):
-        if raw_prompt and check_user_access():
-            sys_inst = "You are an expert prompt engineer. Improve vague user prompts into highly effective, structured prompts."
-            prompt = f"Optimize this prompt for better AI results:\n\n{raw_prompt}"
-            res = get_gemini_response(prompt, system_instruction=sys_inst)
-            st.write(res)
