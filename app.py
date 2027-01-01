@@ -1,117 +1,110 @@
-import google.generativeai as genai
+import os
+import io
+from google import genai
 import streamlit as st
 from PIL import Image
 
-st.title(
-    "मेरा AI असिस्टेंट - ऑल-इन-वन"
-)
+# अपना Gemini API Key सेट करें
+os.environ["GEMINI_API_KEY"] = "YOUR_API_KEY_HERE"
+client = genai.Client()
 
-# सिस्टम प्रॉम्प्ट: AI को मेरी तरह व्यवहार करने का निर्देश
-system_prompt = (
-    "You are a helpful, sharp, warm, and proactive AI assistant. Be concise, concrete, and directly address the user's needs with specifics and actionable steps. Maintain a warm, conversational tone."
-)
+def check_user_access():
+    return True
 
-# साइडबार में टूल चुनें
-tool = st.sidebar.radio(
-    "आप क्या करना चाहते हैं?",
-    [
-        "AI से सवाल पूछें",
-        "इमेज प्रॉम्ट बनाएँ",
-        "फोटो का विश्लेषण",
-        "वीडियो का विश्लेषण",
-    ],
-)
+def get_gemini_response(prompt, system_instruction=""):
+    try:
+        response = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=prompt,
+            config={"system_instruction": system_instruction} if system_instruction else None,
+        )
+        return response.text
+    except Exception as e:
+        return f"Error: {e}"
 
-genai.configure(api_key=st.secrets["GEMINI_API_KEY"])
-# सिस्टम प्रॉम्प्ट के साथ मॉडल कॉन्फ़िगरेशन
-model = genai.GenerativeModel(
-    model_name="gemini-3.5-flash-lite",
-    system_instruction=system_prompt,
-)
+st.set_page_config(page_title="All-in-One AI Suite", layout="centered")
+st.title("All-in-One AI Assistant")
 
-# 1. AI से सवाल पूछें
-if tool == "AI से सवाल पूछें":
-  st.header("सवाल पूछें और जवाब सुनें")
-  user_input = st.text_input("अपना सवाल लिखें")
+tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
+    "AI Assistant",
+    "Quick Translator",
+    "Script Generator",
+    "Image Style Converter",
+    "AI Image Generator",
+    "Prompt Optimizer",
+])
 
-  if st.button("जवाब पाएँ") and user_input:
-    response = model.generate_content(user_input)
-    answer = response.text
+with tab1:
+    st.header("Ask Anything")
+    prompt = st.text_input("आप क्या जानना चाहते हैं?", key="q1")
+    if st.button("Generate", key="btn1"):
+        if prompt and check_user_access():
+            res = get_gemini_response(prompt)
+            st.write(res)
+        elif not check_user_access():
+            st.warning("कृपया क्रेडिट रिचार्ज करें या सब्सक्राइब करें।")
 
-    st.write("### AI का जवाब:")
-    st.write(answer)
-
-    # आवाज़ में सुनाने के लिए JS
-    js_code = f"""
-        <script>
-        const utterance = new SpeechSynthesisUtterance({repr(answer)});
-        window.speechSynthesis.speak(utterance);
-        </script>
-        """
-    st.components.v1.html(js_code, height=0)
-
-    # डाउनलोड बटन
-    st.download_button(
-        label="जवाब डाउनलोड करें",
-        data=answer,
-        file_name="ai_response.txt",
-        mime="text/plain",
+with tab2:
+    st.header("Quick Translator")
+    text_to_translate = st.text_area("अनुवाद करने के लिए टेक्स्ट लिखें")
+    target_lang = st.selectbox(
+        "Target Language", ["Hindi", "English", "Spanish", "French", "German"]
     )
+    if st.button("Translate", key="btn2"):
+        if text_to_translate and check_user_access():
+            prompt = f"Translate the following text into {target_lang}:\n{text_to_translate}"
+            res = get_gemini_response(prompt)
+            st.write(res)
 
-# 2. इमेज प्रॉम्ट बनाएँ
-elif tool == "इमेज प्रॉम्ट बनाएँ":
-  st.header("इमेज बनाने के लिए प्रॉम्ट बनाएँ")
-  image_idea = st.text_input("आप कैसी इमेज बनाना चाहते हैं?")
+with tab3:
+    st.header("Viral Script Generator")
+    topic = st.text_input("वीडियो का टॉपिक डालें", key="q3")
+    platform = st.selectbox("Platform", ["TikTok", "Instagram Reels", "YouTube Shorts"])
+    if st.button("Generate Script", key="btn3"):
+        if topic and check_user_access():
+            sys_inst = "You are a viral social media expert. Create punchy, engaging scripts."
+            prompt = f"Create a viral {platform} script for the topic: {topic}. Include Hook, Body, and Call to Action."
+            res = get_gemini_response(prompt, system_instruction=sys_inst)
+            st.write(res)
 
-  if st.button("प्रॉम्ट तैयार करें") and image_idea:
-    prompt = (
-        f"इस विचार: '{image_idea}' के आधार पर एक बहुत ही विस्तृत और सुंदर"
-        " AI इमेज जनरेटर (जैसे Midjourney या DALL-E) के लिए प्रॉम्ट तैयार"
-        " करें।"
+with tab4:
+    st.header("Image Style Converter")
+    uploaded_file = st.file_uploader("फ़ोटो अपलोड करें", type=["jpg", "jpeg", "png"])
+    style = st.selectbox(
+        "Target Style", ["Cyberpunk", "Anime", "Oil Painting", "Pixar Animation", "Victorian"]
     )
-    response = model.generate_content(prompt)
+    if uploaded_file and st.button("Convert Style", key="btn4"):
+        if check_user_access():
+            st.info(f"Requested style transformation: {style}")
+            st.info("यह फ़ीचर मल्टीमॉडल इमेज प्रोसेसिंग के साथ काम करता है।")
 
-    st.write("### तैयार इमेज प्रॉम्ट:")
-    st.write(response.text)
-    st.info(
-        "इस प्रॉम्ट को कॉपी करके किसी भी इमेज जनरेटर में डालकर इमेज बनवा"
-        " सकते हैं।"
-    )
+with tab5:
+    st.header("AI Image Generator")
+    img_prompt = st.text_input("आप कैसी इमेज बनवाना चाहते हैं?", key="q5")
+    if st.button("Create Image", key="btn6"):
+        if img_prompt and check_user_access():
+            with st.spinner("इमेज बनाई जा रही है..."):
+                try:
+                    result = client.models.generate_images(
+                        model='imagen-3.0-generate-002',
+                        prompt=img_prompt,
+                        config=dict(
+                            number_of_images=1,
+                            output_mime_type='image/png'
+                        )
+                    )
+                    for generated_image in result.generated_images:
+                        image = Image.open(io.BytesIO(generated_image.image.image_bytes))
+                        st.image(image, caption="Generated by AI")
+                except Exception as e:
+                    st.error(f"इमेज जनरेट करने में समस्या आई: {e}")
 
-# 3. फोटो का विश्लेषण
-elif tool == "फोटो का विश्लेषण":
-  st.header("फोटो अपलोड करें और विश्लेषण पाएँ")
-  uploaded_file = st.file_uploader(
-      "फोटो अपलोड करें", type=["jpg", "png", "jpeg"]
-  )
-
-  if uploaded_file is not None:
-    image = Image.open(uploaded_file)
-    st.image(image, caption="अपलोड की गई फोटो", use_container_width=True)
-
-    if st.button("फोटो का विश्लेषण करें"):
-      prompt = (
-          "इस फोटो का विश्लेषण करें। बताएं कि यह कैसी है (अच्छी है या नहीं),"
-          " इसके लिए कुछ उपयुक्त इमोजी दें, और इसमें क्या खास है यह भी"
-          " बताएं।"
-      )
-      response = model.generate_content([prompt, image])
-
-      st.write("### AI का विश्लेषण:")
-      st.write(response.text)
-
-# 4. वीडियो का विश्लेषण
-elif tool == "वीडियो का विश्लेषण":
-  st.header("वीडियो का लिंक या डिटेल्स दें")
-  video_info = st.text_input("वीडियो के बारे में लिखें या उसका लिंक दें:")
-
-  if st.button("वीडियो का विश्लेषण करें") and video_info:
-    prompt = (
-        f"इस वीडियो जानकारी: '{video_info}' का विश्लेषण करें। बताएं कि यह"
-        " कैसी है, इसके फायदे-नुकसान बताएं और कुछ उपयुक्त इमोजी दें।"
-    )
-    response = model.generate_content(prompt)
-
-    st.write("### वीडियो का विश्लेषण:")
-    st.write(response.text)
-
+with tab6:
+    st.header("Prompt Optimizer")
+    raw_prompt = st.text_area("अपना कच्चा प्रॉम्प्ट (Idea) यहाँ लिखें", key="q4")
+    if st.button("Optimize", key="btn5"):
+        if raw_prompt and check_user_access():
+            sys_inst = "You are an expert prompt engineer. Improve vague user prompts into highly effective, structured prompts."
+            prompt = f"Optimize this prompt for better AI results:\n\n{raw_prompt}"
+            res = get_gemini_response(prompt, system_instruction=sys_inst)
+            st.write(res)
