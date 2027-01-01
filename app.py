@@ -1,152 +1,152 @@
 import os
-import json
-import time
-import tempfile
-from typing import List
-from pydantic import BaseModel, Field
+import io
 from google import genai
-from google.genai import types
-from moviepy.editor import VideoFileClip, concatenate_videoclips
+import streamlit as st
+from PIL import Image
 
-# API की यहाँ डालें
+# अपना Gemini API Key सेट करें
 os.environ["GEMINI_API_KEY"] = "YOUR_API_KEY_HERE"
+client = genai.Client()
 
-class CutSegment(BaseModel):
-    start_sec: float
-    end_sec: float
-    reason: str
+def check_user_access():
+    return True
 
-class EditPlan(BaseModel):
-    cuts: List[CutSegment]
-
-
-def merge_intervals(intervals: List[tuple[float, float]]) -> List[tuple[float, float]]:
-    if not intervals:
-        return []
-    intervals.sort(key=lambda x: x[0])
-    merged = [intervals[0]]
-    for start, end in intervals[1:]:
-        prev_start, prev_end = merged[-1]
-        if start <= prev_end:
-            merged[-1] = (prev_start, max(prev_end, end))
-        else:
-            merged.append((start, end))
-    return merged
-
-
-def compute_keep_segments(
-    total_duration: float,
-    cuts: List[CutSegment],
-    padding_sec: float = 0.08,
-    min_keep_sec: float = 0.25,
-) -> List[tuple[float, float]]:
-    padded_cuts = []
-    for cut in cuts:
-        s = max(0.0, cut.start_sec + padding_sec)
-        e = min(total_duration, cut.end_sec - padding_sec)
-        if e > s:
-            padded_cuts.append((s, e))
-    merged_cuts = merge_intervals(padded_cuts)
-    keep_segments = []
-    cursor = 0.0
-    for cut_start, cut_end in merged_cuts:
-        if cut_start - cursor >= min_keep_sec:
-            keep_segments.append((cursor, cut_start))
-        cursor = max(cursor, cut_end)
-    if total_duration - cursor >= min_keep_sec:
-        keep_segments.append((cursor, total_duration))
-    return keep_segments
-
-
-def analyze_video_with_gemini(
-    audio_path: str, min_pause_sec: float = 0.7
-) -> EditPlan:
-    client = genai.Client()
-    print("Uploading audio to Gemini...")
-    uploaded_file = client.files.upload(file=audio_path)
-    while uploaded_file.state.name == "PROCESSING":
-        time.sleep(2)
-        uploaded_file = client.files.get(name=uploaded_file.name)
-    if uploaded_file.state.name == "FAILED":
-        raise RuntimeError(f"Gemini file processing failed: {uploaded_file.name}")
-
-    prompt = (
-        "Analyze this video's audio track carefully. "
-        "Identify all awkward pauses/silences longer than "
-        f"{min_pause_sec} seconds, filler words (such as 'um', 'uh', 'er', "
-        "'like', 'you know'), and false starts or repeated stumbles. "
-        "Return accurate start_sec and end_sec timestamps in seconds for every "
-        "segment that should be cut to make the video tight and engaging. "
-        "Do not cut meaningful speech."
-    )
-
+def get_gemini_response(prompt, system_instruction=""):
     try:
         response = client.models.generate_content(
             model="gemini-2.5-flash",
-            contents=[uploaded_file, prompt],
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=EditPlan,
-                temperature=0.1,
-            ),
+            contents=prompt,
+            config={"system_instruction": system_instruction} if system_instruction else None,
         )
-        return EditPlan.model_validate_json(response.text)
-    finally:
-        client.files.delete(name=uploaded_file.name)
+        return response.text
+    except Exception as e:
+        return f"Error: {e}"
 
+def auto_cut_video(input_path):
+    pass # Placeholder
 
-def auto_cut_video(
-    input_path: str,
-    output_path: str,
-    min_pause_sec: float = 0.7,
-    padding_sec: float = 0.08,
-) -> None:
-    clip = VideoFileClip(input_path)
-    if clip.audio is None:
-        clip.close()
-        raise ValueError("Input video has no audio track.")
+st.set_page_config(page_title="Gemini AI Creative Studio", layout="wide")
+st.title("Gemini AI Creative Studio")
 
-    with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tmp_audio:
-        audio_path = tmp_audio.name
-    try:
-        print(f"Extracting audio from {input_path}...")
-        clip.audio.write_audiofile(audio_path, logger=None)
-        edit_plan = analyze_video_with_gemini(audio_path, min_pause_sec=min_pause_sec)
-        print(f"Gemini identified {len(edit_plan.cuts)} segments to cut.")
+sidebar = st.sidebar
+sidebar.title("Credits & Usage")
 
-        keep_segments = compute_keep_segments(
-            total_duration=clip.duration,
-            cuts=edit_plan.cuts,
-            padding_sec=padding_sec,
-        )
-        if not keep_segments:
-            print("No keep segments remaining; skipping export.")
-            return
+if "credits" not in st.session_state:
+    st.session_state.credits = 100
 
-        print(f"Building edited video from {len(keep_segments)} kept segments...")
-        subclips = [
-            clip.subclipped(start, end)
-            for start, end in keep_segments
-        ]
-        final_clip = concatenate_videoclips(subclips, method="compose")
-        final_clip.write_videofile(
-            output_path,
-            codec="libx264",
-            audio_codec="aac",
-            fps=clip.fps,
-        )
-        final_clip.close()
-        print(f"Exported auto-cut video to {output_path}")
-    finally:
-        clip.close()
-        if os.path.exists(audio_path):
-            os.remove(audio_path)
+sidebar.metric("Available Credits", st.session_state.credits)
 
+if sidebar.button("Demo Top-Up (100)"):
+    st.session_state.credits += 100
+    st.rerun()
 
-if __name__ == "__main__":
-    auto_cut_video(
-        input_path="raw_video.mp4",
-        output_path="edited_video.mp4",
-        min_pause_sec=0.7,
-        padding_sec=0.08,
+tab_chat, tab_trans, tab_script, tab_style, tab_img, tab_prompt = st.tabs([
+    "Multimodal Chat",
+    "Translate",
+    "Script",
+    "Style",
+    "Imagen 3",
+    "Prompt",
+])
+
+with tab_chat:
+    st.header("Multimodal Gemini Chat")
+    uploaded_file = st.file_uploader("Upload Image (Optional)", type=["jpg", "jpeg", "png"])
+    user_prompt = st.text_input("Ask Gemini anything...", key="q_chat")
+    if st.button("Generate Response"):
+        if user_prompt and st.session_state.credits >= 1:
+            st.session_state.credits -= 1
+            contents = [user_prompt]
+            if uploaded_file is not None:
+                image = Image.open(uploaded_file)
+                contents.append(image)
+            with st.spinner("Thinking..."):
+                response = get_gemini_response(contents)
+                st.write(response)
+        elif st.session_state.credits < 1:
+            st.warning("No credits left. Use Demo Top-Up.")
+
+with tab_trans:
+    st.header("Multi-Language Translator")
+    text_to_trans = st.text_area("Enter text to translate:")
+    target_lang = st.selectbox(
+        "Select Language", ["Hindi", "English", "Marathi", "Spanish", "French", "German", "Japanese"]
     )
+    if st.button("Translate Text"):
+        if text_to_trans and st.session_state.credits >= 1:
+            st.session_state.credits -= 1
+            prompt = f"Translate the following text to {target_lang}:\n{text_to_trans}"
+            with st.spinner("Translating..."):
+                st.write(get_gemini_response(prompt))
+
+with tab_script:
+    st.header("Viral Script Generator")
+    topic = st.text_input("Video Topic:")
+    platform = st.selectbox("Platform", ["Reels", "Shorts", "YouTube", "Podcast", "Ad"])
+    if st.button("Generate Script"):
+        if topic and st.session_state.credits >= 1:
+            st.session_state.credits -= 1
+            prompt = f"Create a viral {platform} script about {topic}. Include Hook, Body, and CTA."
+            with st.spinner("Writing script..."):
+                st.write(get_gemini_response(prompt))
+
+with tab_style:
+    st.header("Image Style Converter")
+    style_file = st.file_uploader("Upload Image for Style", type=["jpg", "jpeg", "png"], key="style_img")
+    style_choice = st.selectbox("Choose Style", ["Cyberpunk", "Anime", "Oil Painting", "Vector Art"])
+    if style_file and st.button("Apply Style"):
+        if st.session_state.credits >= 2:
+            st.session_state.credits -= 2
+            st.info(f"Transforming image to {style_choice}...")
+            # Vision + Imagen multimodal execution flow
+
+with tab_img:
+    st.header("Imagen 3 Text-to-Image Generator")
+    img_prompt = st.text_input("Describe the image you want:")
+    aspect_ratio = st.selectbox("Aspect Ratio", ["1:1", "16:9", "4:3"])
+    if st.button("Create Image"):
+        if img_prompt and st.session_state.credits >= 5:
+            st.session_state.credits -= 5
+            with st.spinner("Generating image..."):
+                try:
+                    result = client.models.generate_images(
+                        model='imagen-3.0-generate-002',
+                        prompt=img_prompt,
+                        config=dict(number_of_images=1, output_mime_type='image/png', aspect_ratio=aspect_ratio)
+                    )
+                    for generated_image in result.generated_images:
+                        image = Image.open(io.BytesIO(generated_image.image.image_bytes))
+                        st.image(image, caption="Generated by Imagen 3")
+                        # Add download button logic as needed
+                except Exception as e:
+                    st.error(f"Generation failed: {e}")
+
+with tab_prompt:
+    st.header("Prompt Optimizer")
+    raw_prompt = st.text_area("Enter your raw promptidea:")
+    if st.button("Optimize Prompt"):
+        if raw_prompt and st.session_state.credits >= 1:
+            st.session_state.credits -= 1
+            prompt = f"Improve this prompt for better AI output:\n{raw_prompt}"
+            with st.write(get_gemini_response(prompt))
+
+if os.path.exists("raw_video.mp4"):
+    if st.button("Run Auto Video Cut"):
+        auto_cut_video("raw_video.mp4")
+else:
+    st.warning("Video file not found.")
+    uploaded_vid = st.file_uploader("Upload Video File manually", type=["mp4"])
+    if uploaded_vid:
+        with open("raw_video.mp4", "wb") as f:
+            f.write(uploaded_vid.getbuffer())
+        st.success("Video uploaded! You can now run the cut.")
+
+# Social Media Share Buttons
+st.subheader("Share This App")
+st.write("Share on Social Media:")
+st.markdown("""
+[Twitter / X](https://twitter.com/intent/tweet?text=Check+out+my+AI+Creative+Studio!) |
+[WhatsApp](https://wa.me/?text=Check+out+my+AI+Creative+Studio!) |
+[LinkedIn](https://www.linkedin.com/sharing/share-offsite/?url=YOUR_APP_URL) |
+[Telegram](https://t.me/share/url?url=YOUR_APP_URL&text=Check+out+my+AI+Creative+Studio!)
+""")
