@@ -1,4 +1,4 @@
-​strea-mlit
+​, streamlit. 
 google-genai
 moviepy
 pillow
