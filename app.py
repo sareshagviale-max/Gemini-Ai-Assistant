@@ -128,7 +128,7 @@ with tab_prompt:
         if raw_prompt and st.session_state.credits >= 1:
             st.session_state.credits -= 1
             prompt = f"Improve this prompt for better AI output:\n{raw_prompt}"
-            with st.write(get_gemini_response(prompt))
+            st.write(get_gemini_response(prompt))
 
 if os.path.exists("raw_video.mp4"):
     if st.button("Run Auto Video Cut"):
