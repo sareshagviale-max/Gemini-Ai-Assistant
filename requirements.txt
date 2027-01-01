@@ -1,1 +1,5 @@
-google-genai 
+​streamlit
+google-genai
+moviepy<2
+pillow
+pydantic
