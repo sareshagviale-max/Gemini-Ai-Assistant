@@ -8,7 +8,7 @@ from google import genai
 client = genai.Client()
 
 # अपना Gemini API Key सेट करें
-os.environ["GEMINI_API_KEY"] = "AQ.Ab8RN6IZPaP6wrQLMtZo7QPL2pL3_Z1bFWcfZiXysWhrB2ZwWA"
+os.environ["GEMINI_API_KEY"] = ""
 client = genai.Client()
 
 def check_user_access():
